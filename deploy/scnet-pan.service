@@ -1,0 +1,14 @@
+[Unit]
+Description=scnet-pan readonly web drive
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /root/scnet-pan/app.py
+Environment=SCNET_PAN_CONF=/root/scnet-pan/config.json
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/scnet-pan.log
+StandardError=append:/var/log/scnet-pan.log
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,34 @@
+{
+  "base": "https://www.scnet.cn",
+  "user": "",
+  "password": "",
+  "org_id": "",
+  "root": "",
+  "access_code": "CHANGE_ME_ACCESS_CODE",
+  "secret": "CHANGE_ME_RANDOM_SECRET",
+  "port": 8081,
+  "local_root": "/mnt/scnet",
+  "mount_root": "/mnt/scnet",
+  "auto_mount": true,
+  "ssh_host": "zzeshell.scnet.cn",
+  "ssh_port": 65032,
+  "ssh_user": "YOUR_SCNET_USER",
+  "ssh_key": "/root/.ssh/scnet_key",
+  "mounts": [
+    {
+      "name": "home",
+      "remote": "/public/home/YOUR_SCNET_USER",
+      "target": "/mnt/scnet/home"
+    },
+    {
+      "name": "share",
+      "remote": "/public/share/YOUR_SCNET_USER",
+      "target": "/mnt/scnet/share"
+    },
+    {
+      "name": "work1",
+      "remote": "/work1/share/YOUR_SCNET_USER",
+      "target": "/mnt/scnet/work1"
+    }
+  ]
+}

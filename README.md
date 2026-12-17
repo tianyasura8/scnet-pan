@@ -63,6 +63,147 @@ http://127.0.0.1:8081/login
 
 生产环境建议放在 Nginx、Caddy、Cloudflare Tunnel 或其他反向代理之后，并启用 HTTPS。
 
+## 登录与初始化教程
+
+本项目涉及两套不同的凭据，配置时不要混用：
+
+1. **网盘访问口令**：对应 `access_code`，用于登录网盘网页和调用网盘 API。
+2. **超算互联网凭据**：
+   - SSHFS 挂载模式使用 SSH 私钥；
+   - OpenAPI 模式使用超算账号、密码、组织 ID 和根目录。
+
+### 1. 设置网盘访问口令
+
+首次部署时，先复制配置文件并生成随机签名密钥：
+
+```bash
+cd /opt/scnet-pan
+cp config.example.json config.json
+python3 - <<'PY'
+import json, secrets
+p = "config.json"
+with open(p, encoding="utf-8") as f:
+    cfg = json.load(f)
+cfg["access_code"] = secrets.token_urlsafe(12)
+cfg["secret"] = secrets.token_urlsafe(48)
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, ensure_ascii=False, indent=2)
+print("已生成访问口令和签名密钥，请安全保存 config.json")
+PY
+chmod 600 config.json
+systemctl restart scnet-pan
+```
+
+然后浏览器打开：
+
+```text
+https://你的域名/login
+```
+
+在登录框输入 `config.json` 中的 `access_code`。登录成功后会写入有效期 30 天的 HttpOnly Cookie。
+
+如果忘记访问口令，只能在服务器上修改 `config.json` 的 `access_code` 后重启服务；项目没有独立的用户数据库或找回密码页面。
+
+### 2. 配置 SSHFS 挂载（推荐）
+
+如果网盘运行在可以访问超算 SSH 网关的 Linux 服务器上，建议使用 SSHFS 模式。
+
+#### 2.1 安装依赖
+
+```bash
+sudo apt update
+sudo apt install -y sshfs fuse3
+```
+
+#### 2.2 生成 SSH 密钥
+
+```bash
+sudo mkdir -p /root/.ssh
+sudo ssh-keygen -t ed25519 -f /root/.ssh/scnet_key -C "scnet-pan" -N ""
+sudo chmod 600 /root/.ssh/scnet_key
+```
+
+#### 2.3 上传公钥
+
+如果超算账号允许使用密码进行首次 SSH 登录，可以执行：
+
+```bash
+ssh-copy-id -p 65032 \
+  -i /root/.ssh/scnet_key.pub \
+  你的超算用户名@zzeshell.scnet.cn
+```
+
+如果平台要求在网页控制台管理 SSH 公钥，则打开 `/root/.ssh/scnet_key.pub`，把整行公钥粘贴到超算平台的 SSH 密钥管理页面。
+
+#### 2.4 验证免密登录
+
+```bash
+ssh -i /root/.ssh/scnet_key -p 65032 \
+  你的超算用户名@zzeshell.scnet.cn
+```
+
+能直接进入远程 Shell 即表示密钥配置成功。进入后可用 `pwd`、`ls` 确认个人目录、共享目录和工作目录的真实路径；不同集群或账号的路径可能与示例不同。
+
+#### 2.5 在网页中挂载
+
+使用访问口令登录网盘后，进入“挂载设置”页面：
+
+1. 填写 SSH 主机、端口、用户名和私钥路径；
+2. 按需开启“服务启动时自动挂载”；
+3. 点击“保存配置”；
+4. 点击“一键挂载”，或针对单个目录点击“挂载”。
+
+也可以在服务器命令行执行：
+
+```bash
+python3 /opt/scnet-pan/app.py --mount-all
+```
+
+挂载成功后返回文件主页即可浏览、上传和下载文件。若主页提示目录未挂载，可点击提示条中的“打开挂载设置”。
+
+### 3. 配置 OpenAPI 模式（可选）
+
+如果不使用 SSHFS，将 `local_root` 留空，并在“挂载设置”下方展开 OpenAPI 账号区域，填写：
+
+- 超算用户名；
+- 密码；
+- 组织 ID（`org_id`）；
+- 文件根目录（`root`）。
+
+这些信息也可以直接写入 `config.json`：
+
+```json
+{
+  "user": "你的超算用户名",
+  "password": "你的超算密码",
+  "org_id": "你的组织 ID",
+  "root": "你的 E-File 根目录"
+}
+```
+
+组织 ID、接口地址和根目录以超算互联网 OpenAPI 控制台或平台提供的接入文档为准。
+
+在 SSHFS 本地挂载模式下，OpenAPI 表单可以留空；保存挂载配置时不会强制验证超算 OpenAPI 账号。
+
+### 4. 登录后常用操作
+
+- **浏览文件**：在主页进入目录，点击面包屑返回上级。
+- **上传文件**：在当前目录选择文件上传；大文件建议保持页面打开直到上传完成。
+- **下载文件**：直接点击下载，或复制签名链接交给 aria2、IDM 等多线程下载器。
+- **管理挂载**：进入设置页查看状态、单独挂载/卸载或一键重挂。
+- **脚本调用**：可使用 `?token=访问口令` 调用下载和挂载接口，但不要把带 token 的链接公开分享。
+
+### 5. 登录或挂载失败排查
+
+- 网页提示未登录：确认输入的是 `access_code`，而不是超算密码；检查浏览器 Cookie 和反向代理域名。
+- 修改配置不生效：执行 `systemctl restart scnet-pan`，并检查 `config.json` 是否为服务实际加载的路径。
+- SSH 挂载失败：手动执行 SSH 免密登录命令，检查端口、用户名、私钥权限、远程目录路径和 `sshfs` 是否安装。
+- 查看服务日志：
+
+```bash
+journalctl -u scnet-pan -n 200 --no-pager
+```
+
 ## 配置说明
 
 配置文件默认路径为 `/root/scnet-pan/config.json`，也可以通过环境变量指定：
@@ -76,6 +217,10 @@ SCNET_PAN_CONF=/path/to/config.json python3 app.py
 ```json
 {
   "base": "https://www.scnet.cn",
+  "user": "",
+  "password": "",
+  "org_id": "",
+  "root": "",
   "access_code": "改成强访问口令",
   "secret": "改成随机长字符串",
   "port": 8081,
@@ -103,8 +248,10 @@ SCNET_PAN_CONF=/path/to/config.json python3 app.py
 
 | 配置项 | 说明 |
 | --- | --- |
-| `access_code` | 网页登录访问口令，也可通过 `?token=` 供脚本调用。 |
+| `access_code` | 网盘网页登录访问口令，也可通过 `?token=` 供脚本调用。 |
 | `secret` | 登录 Cookie 和签名链接使用的密钥，建议使用随机长字符串。 |
+| `user` / `password` | OpenAPI 模式使用的超算账号和密码；SSHFS 模式可留空。 |
+| `org_id` / `root` | OpenAPI 模式的组织 ID 和 E-File 根目录；以平台接入信息为准。 |
 | `local_root` | 本地挂载模式的文件根目录；留空则尝试 OpenAPI 模式。 |
 | `mount_root` | 允许网页管理的挂载点根目录，默认 `/mnt/scnet`。 |
 | `auto_mount` | 服务启动后是否自动尝试挂载配置中的目录。 |
